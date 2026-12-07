@@ -60,6 +60,13 @@ VOCAB = {
         {"t": "いきます", "n": 6, "b": "いく"},
         {"t": "こんにちは", "n": 5},
         {"t": "ペコラ", "n": 5},
+        {"t": "歌枠", "n": 5, "r": ["うたわく"]},
+    ],
+    # メンバーの愛称（本文に実在する語で組む）。n: 広げる先、t: 起点にだけなる呼び方
+    "aliases": [
+        {"m": "兎田ぺこら", "n": ["ぺこ", "ぺこーら"], "t": ["うさだ", "兎田ぺこら"]},
+        {"m": "テスト", "n": ["元気", "歌枠"], "t": ["ぼたん"]},
+        {"m": "テスト2", "n": ["ありがとう"], "t": ["今日"]},
     ],
 }
 
@@ -292,3 +299,54 @@ def test_results_do_not_depend_on_bucket_count(site_many_buckets, built_db):
     for q in ["おはよう", "今日", "配信", "ぺこ", "hello", "おはよう 元気"]:
         assert search(base, q)["total"] == server.search(conn, q, page_size=100)["total"], q
     conn.close()
+
+
+# ---------- メンバーの愛称 ----------
+
+def test_alias_query_finds_scenes_called_by_another_name(site):
+    """正式名・起点の呼び方で打つと、字幕に出てくる呼び方（names）の場面が見つかる。"""
+    want = search(site, "ぺこ")["total"]
+    assert want >= 1
+    assert search(site, "うさだ")["total"] == 0            # 愛称を含めなければ取りこぼす
+    r = search(site, "うさだ", aliases=True)
+    assert r["total"] == want
+    assert r["variants"] == [["ぺこ", "ぺこーら"]]          # 何を含めたかを返す
+    assert search(site, "兎田ぺこら", aliases=True)["total"] == want
+
+
+def test_alias_names_expand_to_each_other_but_not_to_triggers(site):
+    r = search(site, "元気", aliases=True)
+    assert r["variants"] == [["歌枠"]]                     # ぼたん（起点だけ）は含めない
+    assert r["total"] == search(site, "元気")["total"] + search(site, "歌枠")["total"]
+    assert search(site, "ぼたん", aliases=True)["variants"] == [["元気", "歌枠"]]
+
+
+def test_alias_matches_whole_terms_only(site):
+    # 語の一部（「うさだぺこ」）では引かない。展開しないときと同じ結果
+    assert search(site, "うさだぺこ", aliases=True)["variants"] == [[]]
+
+
+def test_alias_follows_spelling_variants_only_through_names(site):
+    # げんき → 元気（表記ゆれ）→ 元気 は names なので 歌枠 も探す
+    r = search(site, "げんき", expand=True, aliases=True)
+    assert r["variants"] == [["元気", "歌枠"]]
+    # 表記ゆれだけ・愛称だけでは届かない
+    assert search(site, "げんき", aliases=True)["variants"] == [[]]
+    assert search(site, "げんき", expand=True)["variants"] == [["元気"]]
+    # 表記ゆれで広げた先が triggers（起点だけ）なら、そこからは広げない
+    # （空 → そら → ときのそら を防ぐ）。打った語そのものなら広げる
+    assert search(site, "きょう", expand=True, aliases=True)["variants"] == [["今日"]]
+    assert search(site, "今日", aliases=True)["variants"] == [["ありがとう"]]
+
+
+def test_alias_in_multiword_query_is_and_across_terms(site):
+    # 語ごとに OR で広げ、語の間は AND（うさだ 今日 → ぺこ を含み 今日 も含む発話）
+    r = search(site, "うさだ 今日", aliases=True)
+    assert r["total"] == search(site, "ぺこ 今日")["total"] >= 1
+
+
+def test_alias_suggestions_come_first_with_member_name(site):
+    out = run(site, [["suggest", ["ぺこ"]], ["suggest", ["ぺ"]]])
+    assert out[0][0] == {"t": "ぺこーら", "reading": None, "hint": "兎田ぺこら"}
+    assert {"t": "ペコラ", "reading": None} in out[0]      # ほかの候補も続けて出る
+    assert all("hint" not in w for w in out[1])           # 1文字では愛称を先に出さない

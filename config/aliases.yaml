@@ -1,0 +1,202 @@
+# HoloGlish メンバーの愛称辞書（検索の展開用）
+#
+# 自動字幕は正式名をほとんど書かない（実データ 74,855本: 白上フブキ 3本 / フブキ 1,485本、
+# 星街すいせい 86本 / すいちゃん 8,960本）。名前・愛称のどれで検索しても、ほかの呼び方で
+# 呼ばれた場面も一緒に探せるようにする。収集（channels.yaml）とは別ファイルで、
+# 静的サイトの書き出し（pipeline/export_static.py）だけが読む。
+#
+# フィールド:
+#   member   : channels.yaml の member（内部キー）。channels.yaml の name_ja（正式名）は
+#              自動で triggers に加わる。
+#   names    : 検索を広げる先。字幕に実際に出てきて、本人を指すと言える呼び方。
+#   triggers : これで検索したら names も探す。ただし広げる先にはしない。
+#              普通の言葉と重なる呼び方（そら・みこ・ぼたん・ame）や、字幕にほぼ出ない
+#              正式名（沙花叉クロヱ 0本）をここに置く。ぼたん で検索すれば ししろん も
+#              探すが、ししろん で検索したときに一般の「ボタン」までは拾わない。
+#
+# names に入れる基準（2026-12 の公開索引で実測。迷ったら triggers へ）:
+#   - 日本語: その呼び方を含む動画のうち本人の配信が占める割合が、全体に占める本人の
+#     配信の割合の 4 倍以上（名前は本人の配信に偏る。普通の言葉は満遍なく出て ~1 倍）。
+#     例: ぺこら ×8.5、すいちゃん ×6.7、団長 ×11.8 / そら ×2.5、ちょこ ×2.4、はあと ×0.7
+#   - 英字・EN/ID メンバーのカタカナ: よく使われる別の語の一部になっていないこと
+#     （ame ⊂ game、ina ⊂ finally、calli ⊂ calling、liz ⊂ realize、anya ⊂ banyak、
+#     カタカナはひらがなに畳んで照合するので リス ⊂ たりする、イナ ⊂ みたいな）。
+#     EN メンバーは本人の配信が英語なので、日本語の呼び方の偏りは測れない。
+#   - 決め台詞（ござる）は名前ではないので入れない。
+#
+# 書き出し時に自動で検査し直す（ビルドのログに出る）:
+#   - 字幕に一度も出てこない names は triggers に格下げ（取得の無駄）。
+#   - 英字の names が、それ自体より多く使われる別の英単語の一部なら triggers に格下げ
+#     （補完語彙の頻度で判定。ame ⊂ game のようなもの）。
+#   - member が channels.yaml に無い・別のメンバーと呼び方が重なる・2文字未満は
+#     書き出しをエラーで止める（黙って効かないのを防ぐ）。
+#
+# 名前に使える呼び方が見つからなかったメンバー（音乃瀬奏: かなで ×2.3・奏 ×1.6、
+# 虎金妃笑虎: ニコ ×1.5、水宮枢: 枢 ×0.2、綺々羅々ヴィヴィ、Anya Melfissa）は載せていない。
+
+aliases:
+  # ---- hololive JP ----
+  - member: Tokino Sora
+    names: [そらちゃん, ときのそら]
+    triggers: [そら]
+  - member: Roboco San
+    names: [ロボ子]
+  - member: Hoshimachi Suisei
+    names: [すいちゃん, すいせい, 星街]
+  - member: AZKi
+    names: [あずきち, azki]
+  - member: Sakura Miko
+    names: [みこち, さくらみこ]
+    triggers: [みこ]
+  - member: Aki Rosenthal
+    names: [アキロゼ, アキちゃん]
+  - member: Natsuiro Matsuri
+    names: [まつり]
+  - member: Akai Haato
+    names: [はあちゃま]
+    triggers: [はあと]
+  - member: Shirakami Fubuki
+    names: [フブキ, フブちゃん, 白上, 吹雪]
+  - member: Murasaki Shion
+    names: [シオン]
+  - member: Nakiri Ayame
+    names: [あやめ, お嬢]
+  - member: Yuzuki Choco
+    names: [ちょこ先生]
+    triggers: [ちょこ]
+  - member: Minato Aqua
+    names: [あくあ, あくたん]
+  - member: Oozora Subaru
+    names: [スバル]
+  - member: Ookami Mio
+    names: [ミオ]
+  - member: Inugami Korone
+    names: [ころね, ころさん]
+  - member: Nekomata Okayu
+    names: [おかゆ]
+  - member: Shirogane Noel
+    names: [ノエル, 団長]
+  - member: Shiranui Flare
+    names: [フレア]
+  - member: Usada Pekora
+    names: [ぺこら, ぺこーら]
+  - member: Houshou Marine
+    names: [マリン, 船長]
+  - member: Amane Kanata
+    names: [かなた]
+  - member: Tsunomaki Watame
+    names: [わため]
+  - member: Tokoyami Towa
+    names: [トワ様]
+    triggers: [トワ]
+  - member: Himemori Luna
+    names: [ルーナ]
+  - member: Yukihana Lamy
+    names: [ラミィ]
+  - member: Momosuzu Nene
+    names: [ねねち]
+    triggers: [ねね]
+  - member: Shishiro Botan
+    names: [ししろん]
+    triggers: [ぼたん]
+  - member: Omaru Polka
+    names: [ポルカ, 座長]
+  - member: La+ Darknesss
+    names: [ラプラス, ラプ様]
+  - member: Takane Lui
+    names: [ルイ姉]
+    triggers: [ルイ]
+  - member: Hakui Koyori
+    names: [こより]
+    triggers: [こよ]
+  - member: Sakamata Chloe
+    names: [さかまた, クロエ]
+    triggers: [沙花叉, クロヱ]
+  - member: Kazama Iroha
+    names: [いろは]
+  - member: Hiodoshi Ao
+    names: [青くん]
+    triggers: [火威]
+  - member: Ichijou Ririka
+    names: [りりか]
+    triggers: [莉々華]
+  - member: Juufuutei Raden
+    names: [らでん]
+  - member: Todoroki Hajime
+    names: [ばんちょー]
+    triggers: [はじめ]   # はじめまして と重なる
+  - member: Isaki Riona
+    names: [リオナ]
+  - member: Rindo Chihaya
+    names: [ちはや]
+    triggers: [千速]
+
+  # ---- hololive EN ----
+  - member: Gawr Gura
+    names: [gura]
+    triggers: [ぐら, サメちゃん]   # ぐら ⊂ ぐらい
+  - member: Mori Calliope
+    names: [calliope, カリオペ]
+    triggers: [calli, カリ]
+  - member: Takanashi Kiara
+    names: [kiara, キアラ, 小鳥遊]
+  - member: Ninomae Ina'nis
+    names: [いなにす]
+    triggers: [ina, イナ]
+  - member: Watson Amelia
+    names: [amelia, アメリア]
+    triggers: [ame]
+  - member: IRyS
+    names: [irys]
+    triggers: [アイリス]
+  - member: Ouro Kronii
+    names: [kronii, クロニー]
+  - member: Nanashi Mumei
+    names: [mumei, ムメイ]
+  - member: Hakos Baelz
+    names: [baelz, bae, ベールズ]
+  - member: Shiori Novella
+    names: [shiori]
+    triggers: [しおり]
+  - member: Koseki Bijou
+    names: [bijou, biboo]
+    triggers: [ビジュー]
+  - member: Nerissa Ravencroft
+    names: [nerissa, ネリッサ]
+  - member: FUWAMOCO
+    names: [fuwamoco, fuwawa, mococo, フワモコ]
+  - member: Elizabeth Rose Bloodflame
+    names: [elizabeth]
+    triggers: [liz, エリザベス]
+  - member: Gigi Murin
+    names: [gigi]
+    triggers: [ジジ]
+  - member: Cecilia Immergreen
+    names: [cecilia, cece]
+    triggers: [セシリア]
+  - member: Raora Panthera
+    names: [raora, ラオーラ]
+
+  # ---- hololive ID ----
+  - member: Ayunda Risu
+    names: [risu]
+    triggers: [リス]
+  - member: Moona Hoshinova
+    names: [moona, ムーナ]
+  - member: Airani Iofifteen
+    names: [iofi, イオフィ]
+  - member: Kureiji Ollie
+    names: [ollie]
+    triggers: [オリー]
+  - member: Pavolia Reine
+    names: [reine]
+    triggers: [レイネ]
+  - member: Vestia Zeta
+    names: [zeta]
+    triggers: [ゼータ]
+  - member: Kaela Kovalskia
+    names: [kaela]
+    triggers: [カエラ]
+  - member: Kobo Kanaeru
+    names: [kobo]
+    triggers: [こぼ]
