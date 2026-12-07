@@ -295,10 +295,11 @@ const Api = (function () {
     if (onProgress) onProgress({ phase: "index", candidates: 0, scanned: 0, hits: 0 });
     const expand = !!p.expand;    // 表記ゆれ（漢字⇔かな・のばし棒）
     const inflect = !!p.inflect;  // 活用形
+    const aliases = !!p.aliases;  // メンバーの愛称（すいせい → すいちゃん）
     const query = (p.q || "").trim();
     const latin = /^[a-z' -]+$/i.test(query); // ローマ字なら「もしかして」を出す
     // 展開・提案には語彙が要る。manifest と並行して取りに行く（直列にしない）
-    await Promise.all([load(), expand || inflect || latin ? loadVocab() : null]);
+    await Promise.all([load(), expand || inflect || aliases || latin ? loadVocab() : null]);
     const sort = p.sort === "relevance" ? "relevance" : "date";
     const page = Math.max(1, parseInt(p.page || 1, 10));
     const pageSize = Math.min(Math.max(parseInt(p.page_size || 20, 10), 1), 100);
@@ -310,8 +311,8 @@ const Api = (function () {
       return { query, page, page_size: pageSize, total: 0, sort, partial: false, results: [], variants: [], suggestion };
     }
     // 語ごとに、同じものとして探す表記の組へ展開（展開しないときは自分だけの組）
-    const expanded = terms.map((t, i) => (expand || inflect
-      ? expandTerm(t, raws[i], { spelling: expand, inflect })
+    const expanded = terms.map((t, i) => (expand || inflect || aliases
+      ? expandTerm(t, raws[i], { spelling: expand, inflect, aliases })
       : { norm: [t], display: [] }));
     const groups = expanded.map((e) => e.norm);
     // スニペットの切り出し位置: 生テキストに現れる表記（「楽しい」）も探す
@@ -385,9 +386,12 @@ const Api = (function () {
   //    実データ: おはよー 232本 / おはよう 12,348本）。
   //  - 活用形（任意）: 楽しい → 楽しかった・楽しく（「楽しい」の部分一致では出ない）。
   //  - ローマ字: arigatou → 「もしかして: ありがとう」（置き換えはせず提案だけ）。
+  //  - メンバーの愛称: すいせい → すいちゃん・星街（字幕は正式名をほとんど書かない。
+  //    実データ: 星街すいせい 86本 / すいちゃん 8,960本）。辞書は config/aliases.yaml。
   // 展開先はコーパスに実在する表記だけなので、展開しても空振りはしない。
   const MAX_VARIANTS = 8;      // 表記ゆれの上限（同音異義が多い読みで膨らませない）
   const MAX_INFLECTIONS = 6;   // 活用形の上限（頻度の高い順。索引の取得量を抑える）
+  const MAX_ALIASES = 6;       // 愛称の上限（1人あたりの展開先。辞書側でも絞ってある）
   const MIN_READING = 2;       // 1文字の読み（「き」→ 木・気 …）は展開しない
   const ROMAJI_RATIO = 10;     // ローマ字が英語として普通に使われていれば提案しない
   let vocab = null;
@@ -404,6 +408,8 @@ const Api = (function () {
       const byReading = new Map();  // 読み → [語]（頻度順）
       const readingsOf = new Map(); // 表記(正規化) → [読み]
       const inflOf = new Map();     // 原形(正規化) → [活用形]（頻度順）
+      const aliasOf = new Map();    // 呼び方(正規化) → { m: 表示名, names: [{k, t}] }
+      const aliasNames = [];        // 補完に出す愛称 [{k, t, m}]
       try {
         await load(); // 拡張子の判定に manifest が要る
         const data = await fetchJson(`${BASE}/suggest${ext()}`);
@@ -426,6 +432,16 @@ const Api = (function () {
             inflOf.get(b).push(e);
           }
         }
+        // 愛称: names も triggers も起点になるが、広げる先は names だけ
+        // （ぼたん で ししろん も探すが、ししろん で一般の「ボタン」までは探さない）
+        for (const a of data.aliases || []) {
+          const g = { m: a.m, names: (a.n || []).map((t) => ({ k: normalizeText(t), t })) };
+          for (const t of (a.n || []).concat(a.t || [])) {
+            const k = normalizeText(t);
+            if (k && !aliasOf.has(k)) aliasOf.set(k, g);
+          }
+          for (const n of g.names) aliasNames.push({ k: n.k, t: n.t, m: a.m });
+        }
         // 他の活用形を含む形は冗長（「楽しかったね」は「楽しかった」で当たる）なので外す
         for (const [b, forms] of inflOf) {
           inflOf.set(b, forms.filter((f) => !forms.some((g) => g !== f && f.k.includes(g.k))));
@@ -433,7 +449,7 @@ const Api = (function () {
       } catch (_) {
         // 語彙が無くても検索・補完は表記どおりで動く
       }
-      vocab = { list, byKey, byReading, readingsOf, inflOf };
+      vocab = { list, byKey, byReading, readingsOf, inflOf, aliasOf, aliasNames };
       return vocab;
     })();
     return vocabP;
@@ -542,9 +558,10 @@ const Api = (function () {
   // 1語を、それと同じものとして探す表記の組へ展開する。
   //   term: 正規化済みの語  raw: 正規化前の入力（のばし棒の判定に使う）
   //   spelling: 表記ゆれ（漢字⇔かな・のばし棒）  inflect: 活用形
+  //   aliases: メンバーの愛称（語がどれかの呼び方に一致したら、そのメンバーの names）
   // 返り値 norm: 照合に使う正規化済みの表記（先頭は入力そのもの）
   //        display: 入力以外に含めた表記（画面に出す。語彙の表記そのまま）
-  function expandTerm(term, raw, { spelling = true, inflect = false } = {}) {
+  function expandTerm(term, raw, { spelling = true, inflect = false, aliases = false } = {}) {
     const norm = [term];
     const display = [];
     if (!vocab) return { norm, display };
@@ -575,6 +592,21 @@ const Api = (function () {
         for (const e of vocab.inflOf.get(base) || []) add(e.k, e.t, cap); // 楽しい → 楽しかった
       }
     }
+    if (aliases) {
+      // 一致は語まるごと（「ぺこらちゃん」のような語の一部では引かない）。
+      // 表記ゆれで広げた形からも引く（しらかみ → 白上 → フブキ・フブちゃん）。ただし
+      // それが names のときだけ（空 → そら は triggers なので、ときのそら まで広げない）
+      const hit = (k, namesOnly) => {
+        const g = vocab.aliasOf.get(k);
+        return g && (!namesOnly || g.names.some((a) => a.k === k)) ? g : null;
+      };
+      const g = [term, looseForm(raw || term)].map((k) => hit(k, false)).find(Boolean) ||
+        norm.map((k) => hit(k, true)).find(Boolean);
+      if (g) {
+        const cap = norm.length + MAX_ALIASES;
+        for (const a of g.names) add(a.k, a.t, cap);
+      }
+    }
     return { norm: minimalCover(norm), display };
   }
 
@@ -586,14 +618,26 @@ const Api = (function () {
   }
 
   // 入力補完。表記の前方一致に加え、読みの前方一致でも拾う。
-  // 返り値: [{ t: 表記, reading: 読みで当たったときの読み（表記で当たったら null） }]
+  // 返り値: [{ t: 表記, reading: 読みで当たったときの読み（表記で当たったら null）,
+  //          hint: 愛称のときのメンバー名（無ければ省く） }]
+  const ALIAS_SUGGEST = 3; // 愛称の候補は先頭に最大この数（ほかの言い回しを押し出さない）
   async function suggest(prefix, limit = 8) {
     const key = normalizeText(prefix || "");
     if (!key) return [];
     await loadVocab();
     const out = [];
+    const seen = new Set([key]); // 打った語そのものは出さない
+    // メンバーの愛称を先に（「ふぶ」→ フブキ 白上フブキ）。だれの呼び方かを添える。
+    // 1文字では出さない（「す」で すいちゃん・すいせい・スバル が「すごい」を押し出す）
+    for (const a of key.length >= 2 ? vocab.aliasNames : []) {
+      if (out.length >= Math.min(ALIAS_SUGGEST, limit)) break;
+      if (seen.has(a.k) || !a.k.startsWith(key)) continue;
+      seen.add(a.k);
+      out.push(a.t === a.m ? { t: a.t, reading: null } : { t: a.t, reading: null, hint: a.m });
+    }
     for (const e of vocab.list) {
-      if (e.k === key) continue; // 打った語そのものは出さない
+      if (out.length >= limit) break;
+      if (seen.has(e.k)) continue;
       let reading = null;
       if (!e.k.startsWith(key)) {
         // 当たった読みが複数あれば長い方を見せる（「可愛い」は かわい/かわいい → かわいい。
@@ -602,7 +646,6 @@ const Api = (function () {
         if (!reading) continue;
       }
       out.push({ t: e.t, reading });
-      if (out.length >= limit) break;
     }
     return out;
   }

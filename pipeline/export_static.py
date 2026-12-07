@@ -25,7 +25,8 @@ GitHub Pages 等にそのまま公開でき、収集した索引を「キャッ�
   static/idx/bi/<k>.json.gz     2-gram → [group, mask, ...]
   static/idx/tri/<k>.json.gz    3-gram → [group, mask, ...]
   static/idx/v/<video_id>.json.gz  {meta, segs}
-  static/idx/suggest.json.gz    入力補完の候補語彙（実際に話されている言い回し）
+  static/idx/suggest.json.gz    入力補完の候補語彙（実際に話されている言い回し）と
+                                メンバーの愛称辞書（config/aliases.yaml を検査したもの）
 
 索引本体は gzip（.json.gz）で書き出す。GitHub Pages のデプロイは合計サイズが
 約3.5GBを超えると「成功と報告されるのに配信へ反映されない」壁があり
@@ -45,6 +46,7 @@ import sqlite3
 from array import array
 from typing import Any, Callable, Dict, List, Optional, Set
 
+from .aliases import ALIASES_PATH, build_alias_block, load_aliases
 from .normalize import normalize
 from .suggest import SAMPLE_MAX, build_suggestions
 from server import search as _search
@@ -243,7 +245,33 @@ def _split_grams(index: Dict[str, Any], buckets: int) -> Dict[int, Dict[str, Any
     return out
 
 
-def export_site(conn: sqlite3.Connection, out_dir: str) -> Dict[str, Any]:
+def may_occur(idx: Dict[str, Any], key: str) -> bool:
+    """正規化済みの ``key`` を含む動画があり得るか（索引の n-gram が同じ動画に揃うか）。
+
+    クライアントの候補絞り込みと同じ判定。False なら確実に1件も当たらない。
+    """
+    n = min(3, len(key))
+    if n == 0:
+        return False
+    index = idx[("uni_index", "bi_index", "tri_index")[n - 1]]
+    acc: Optional[Dict[int, int]] = None
+    for g in {key[i : i + n] for i in range(len(key) - n + 1)}:
+        a = index.get(g)
+        if a is None:
+            return False
+        m = {a[i]: a[i + 1] for i in range(0, len(a), 2)}
+        if acc is None:
+            acc = m
+        else:
+            acc = {grp: v & m[grp] for grp, v in acc.items() if grp in m and v & m[grp]}
+        if not acc:
+            return False
+    return bool(acc)
+
+
+def export_site(
+    conn: sqlite3.Connection, out_dir: str, aliases_path: str = ALIASES_PATH
+) -> Dict[str, Any]:
     """静的サイトを out_dir へ書き出し、簡単な統計を返す。"""
     static_dir = os.path.join(out_dir, "static")
     idx_dir = os.path.join(static_dir, "idx")
@@ -326,7 +354,20 @@ def export_site(conn: sqlite3.Connection, out_dir: str) -> Dict[str, Any]:
 
     # 入力補完の候補語彙。「何を検索できるか」が分からない状態を避けるため、
     # 実際に話されている言い回しだけを候補にする（選べば必ずヒットする）。
-    _dump_gz(os.path.join(idx_dir, "suggest.json.gz"), build_suggestions(sample_texts))
+    suggestions = build_suggestions(sample_texts)
+
+    # メンバーの愛称辞書（config/aliases.yaml）。実データで検査し直してから載せる。
+    aliases, alias_report = build_alias_block(
+        load_aliases(aliases_path), lambda k: may_occur(idx, k), suggestions["items"]
+    )
+    suggestions["aliases"] = aliases
+    print(f"  愛称辞書: {len(aliases)} 人 / 展開先 {sum(len(a['n']) for a in aliases)} 語")
+    for why, label in (("absent", "字幕に無い"), ("latin", "別の英単語の一部")):
+        if alias_report[why]:
+            print(f"    展開先から外した（{label}）: {', '.join(alias_report[why])}")
+    if alias_report["dropped"]:
+        print(f"    展開先が残らず載せなかった: {', '.join(alias_report['dropped'])}")
+    _dump_gz(os.path.join(idx_dir, "suggest.json.gz"), suggestions)
 
     # 収集状況（ライバー別の完了/未収集）を Pages にも同梱し、安定URLで配信する。
     # （Google スプレッドシートの Apps Script はこの JSON を取得して自動更新する）
@@ -347,4 +388,5 @@ def export_site(conn: sqlite3.Connection, out_dir: str) -> Dict[str, Any]:
         "members": stats["members"],
         "shards": idx["manifest"]["videos"],  # 互換: 出力単位の数（動画数）
         "buckets": bucket_stats,
+        "aliases": {"members": len(aliases), **alias_report},
     }

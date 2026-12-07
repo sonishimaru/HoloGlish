@@ -40,6 +40,11 @@
       <label class="toggle" title="「楽しい」で「楽しかった」「楽しく」も、「頑張る」で「頑張って」も探します">
         <input id="f-inflect" type="checkbox" /> 活用形も探す
       </label>
+      <!-- 字幕は正式名をほとんど書かず愛称で呼ぶ（星街すいせい 86本 / すいちゃん 8,960本）。
+           メンバーの名前・愛称で打ったら、ほかの呼び方も探す（既定 ON。辞書は config/aliases.yaml） -->
+      <label class="toggle" title="「すいせい」で「すいちゃん」「星街」も、「白上フブキ」で「フブキ」「フブちゃん」も探します">
+        <input id="f-alias" type="checkbox" checked /> 愛称も探す
+      </label>
     </div>
 
     <div id="status" class="status" role="status" aria-live="polite"></div>

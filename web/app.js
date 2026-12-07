@@ -26,6 +26,7 @@ const state = {
   searchToken: 0,    // 検索の世代。古い検索の結果・進捗を捨てるのに使う
   expand: true,      // 表記ゆれ（漢字⇔かな・のばし棒）も含めて探すか
   inflect: false,    // 活用形も含めて探すか（楽しい → 楽しかった）
+  aliases: true,     // メンバーの愛称も含めて探すか（すいせい → すいちゃん・星街）
   variants: [],      // 語ごとに、入力以外に含めた表記（ハイライト・表示用）
 };
 
@@ -369,6 +370,7 @@ function writeHash(includeClip = true) {
   if (state.sort && state.sort !== "date") p.set("sort", state.sort);
   if (!state.expand) p.set("nv", "1"); // 表記ゆれを含めない（既定は含める）
   if (state.inflect) p.set("infl", "1"); // 活用形も含める（既定は含めない）
+  if (!state.aliases) p.set("na", "1"); // 愛称を含めない（既定は含める）
   const r = includeClip ? state.results[state.index] : null;
   if (r) {
     p.set("v", r.video_id);
@@ -393,6 +395,7 @@ function readHash() {
     clip: p.get("clip") === "1",
     expand: p.get("nv") !== "1",
     inflect: p.get("infl") === "1",
+    aliases: p.get("na") !== "1",
   };
 }
 
@@ -420,6 +423,7 @@ async function loadPage(page, playFirst = false) {
     data = await Api.search({
       q: state.query, page, page_size: state.pageSize,
       branch, member, lang, sort: state.sort, expand: state.expand, inflect: state.inflect,
+      aliases: state.aliases,
     }, (p) => { if (fresh()) $("status").textContent = progressLabel(p); });
   } catch (_) {
     if (!fresh()) return;
@@ -599,11 +603,12 @@ function renderSuggest(items) {
     li.setAttribute("role", "option");
     li.setAttribute("aria-selected", "false");
     li.textContent = w.t;
-    // 読みで当たった候補は読みを添える（「たの」→ 楽しい たのしい）
-    if (w.reading) {
+    // 読みで当たった候補は読みを添える（「たの」→ 楽しい たのしい）。
+    // 愛称はだれの呼び方かを添える（「ふぶ」→ フブちゃん 白上フブキ）
+    if (w.reading || w.hint) {
       const rd = document.createElement("span");
       rd.className = "ac-reading";
-      rd.textContent = w.reading;
+      rd.textContent = w.reading || w.hint;
       li.appendChild(rd);
     }
     // blur より先に拾う（クリックしたときに候補が閉じて空振りしないように）
@@ -708,6 +713,12 @@ function init() {
   $("f-inflect").checked = state.inflect;
   $("f-inflect").addEventListener("change", () => {
     state.inflect = $("f-inflect").checked;
+    if (state.query) loadPage(1, true); else writeHash(false);
+  });
+  state.aliases = h.aliases;
+  $("f-alias").checked = state.aliases;
+  $("f-alias").addEventListener("change", () => {
+    state.aliases = $("f-alias").checked;
     if (state.query) loadPage(1, true); else writeHash(false);
   });
   $("f-variants").addEventListener("change", () => {
