@@ -57,6 +57,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     # ライブ収集時のみ yt-dlp を import（オフライン ingest では不要）
     from .fetch_videos import list_channel_videos
     from .fetch_subtitles import (
+        TransientVideoError,
         fetch_subtitle, fetch_transcript_api, fetch_transcript_service, service_configured,
     )
 
@@ -206,7 +207,10 @@ def cmd_collect(args: argparse.Namespace) -> int:
             elif err is not None:
                 db.mark_processed(conn, vid, "error", _now())
                 conn.commit()
-                error_streak += 1
+                # 配信中など動画側の一時的な失敗はブレーカーに数えない
+                # （IPブロックの兆候ではないため。error なので次回リトライされる）
+                if not isinstance(err, TransientVideoError):
+                    error_streak += 1
                 print(f"  ! {vid} 失敗: {err}", file=sys.stderr)
                 if streak_limit and error_streak >= streak_limit:
                     tripped = True

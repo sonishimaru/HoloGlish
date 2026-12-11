@@ -74,6 +74,46 @@ def test_service_403_forbidden_means_no_subs(monkeypatch):
     assert fs.fetch_transcript_service("vid") is None
 
 
+def test_service_400_live_streaming_is_transient(monkeypatch):
+    # 配信中/プレミア公開中の 400 は一時的失敗 → error（次回リトライ）だが、
+    # ブレーカー非対象の TransientVideoError として送出される。
+    import io
+    monkeypatch.setenv(fs.SERVICE_KEY_ENV, "k")
+    body = (b'{"error":"invalid-request","message":"Invalid Request",'
+            b'"details":"This video is currently live streaming. '
+            b'Transcripts are only available after the stream ends."}')
+    def _get(url, key, timeout=60.0):
+        raise urllib.error.HTTPError(url, 400, "invalid-request", None, io.BytesIO(body))
+    monkeypatch.setattr(fs, "_service_get", _get)
+    with pytest.raises(fs.TransientVideoError, match="live streaming"):
+        fs.fetch_transcript_service("vid")
+
+
+def test_live_streaming_does_not_trip_breaker(tmp_path, monkeypatch):
+    # 配信中動画が連続しても収集は打ち切られず、後続の動画が処理される。
+    import pipeline.fetch_videos as fv
+    from pipeline import db
+
+    monkeypatch.setenv(fs.SERVICE_KEY_ENV, "k")
+    vids = [{"video_id": f"L{i}", "title": "t", "url": "u"} for i in range(3)]
+    vids.append({"video_id": "ok1", "title": "t", "url": "u"})
+    monkeypatch.setattr(fv, "list_channel_videos", lambda *a, **k: vids)
+
+    def _svc(vid, lang_order=None):
+        if vid.startswith("L"):
+            raise fs.TransientVideoError("transcript service HTTP 400: live streaming")
+        return [{"start": 0.0, "dur": 1.0, "text": "hi"}], "ja", "auto"
+    monkeypatch.setattr(fs, "fetch_transcript_service", _svc)
+
+    dbp = str(tmp_path / "live.db")
+    rc = run.cmd_collect(_args(dbp, error_streak=2))
+    assert rc == 0
+    conn = db.connect(dbp)
+    assert conn.execute("SELECT status FROM processed WHERE video_id='L0'").fetchone()["status"] == "error"
+    assert conn.execute("SELECT status FROM processed WHERE video_id='ok1'").fetchone()["status"] == "done"
+    conn.close()
+
+
 def test_service_403_without_forbidden_body_raises(monkeypatch):
     # 403 でも本文が読めない/想定外なら従来どおり error（安全側）。
     monkeypatch.setenv(fs.SERVICE_KEY_ENV, "k")

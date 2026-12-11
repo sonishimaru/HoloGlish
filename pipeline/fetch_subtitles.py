@@ -225,6 +225,16 @@ def service_configured() -> bool:
     return bool(os.environ.get(SERVICE_KEY_ENV, "").strip())
 
 
+class TransientVideoError(RuntimeError):
+    """動画側の一時的な状態（配信中・プレミア公開中など）による取得失敗。
+
+    時間が経てば取得可能になるため error（次回リトライ）として扱うが、
+    IPブロック/レート制限の検知用である連続失敗ブレーカーにはカウント
+    しない。予約枠・配信枠が連続して並ぶと誤作動する（2026-12-10 Run#391
+    で連続30本の「配信中」400 によりブレーカーが発動し収集が止まった）。
+    """
+
+
 def fetch_transcript_service(
     video_id: str, lang_order: Optional[List[str]] = None,
 ) -> Optional[Tuple[List[Dict[str, Any]], str, str]]:
@@ -260,6 +270,11 @@ def fetch_transcript_service(
         # として扱う。認証エラー(401)はここに該当せず従来どおり error。
         if e.code == 403 and '"forbidden"' in detail:
             return None
+        # 400 "live streaming" = 配信中/プレミア公開中。配信終了後に字幕が
+        # 生成されるので次回リトライに回すが、ブレーカーには数えない。
+        if e.code == 400 and "live streaming" in detail:
+            raise TransientVideoError(
+                f"transcript service HTTP {e.code}: {detail}") from e
         raise RuntimeError(f"transcript service HTTP {e.code}: {detail}") from e
 
     if status == 206:
